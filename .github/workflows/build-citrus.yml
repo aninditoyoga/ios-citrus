@@ -1,0 +1,160 @@
+name: Build Citrus XNU Kernel
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_name:
+        description: Output build name (e.g. ci, reclaim)
+        default: "ci"
+      baseline_mode:
+        description: "Optional baseline mode (none, probe, hardware, service, compositor)"
+        default: "none"
+        type: choice
+        options:
+          - none
+          - probe
+          - hardware
+          - service
+          - compositor
+  push:
+    branches: [master, main]
+    paths:
+      - "kernel/patches/**"
+      - "kernel/drivers/**"
+      - "tools/build-citrus-gpu.py"
+      - "tools/rebuild-kernel.py"
+      - ".github/workflows/build-citrus.yml"
+
+concurrency:
+  group: citrus-xnu-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TOPAZ_REPO: https://github.com/MakrSas/ios-topaz.git
+  TOPAZ_COMMIT: e4772911e116ab4ab6c4ac1f38e6106fefe8b483
+  DXB_REPO: https://github.com/blacktop/darwin-xnu-build
+  DXB_SHA: 663906528d1cd5ea8fde7de6f16de73db9511549
+  MACOS_VERSION: "13.5"
+  KERNEL_CONFIG: DEVELOPMENT
+  MACHINE_CONFIG: SWEET
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_BASEDIR: ${{ github.workspace }}
+  CCACHE_COMPILERCHECK: content
+  CCACHE_SLOPPINESS: time_macros,include_file_mtime,include_file_ctime,file_macro,pch_defines
+  CCACHE_MAXSIZE: 3G
+  CCACHE_WRAP: ${{ github.workspace }}/ccache-bin
+
+jobs:
+  build:
+    # macos-14 ships Xcode 15.x whose iig matches the xnu-8796 IORPC ABI.
+    runs-on: macos-14
+    timeout-minutes: 120
+    steps:
+      - name: Checkout ios-citrus
+        uses: actions/checkout@v4
+
+      - name: Checkout upstream ios-topaz
+        run: |
+          git clone "$TOPAZ_REPO" upstream/ios-topaz
+          git -C upstream/ios-topaz checkout "$TOPAZ_COMMIT"
+
+      - name: Install dependencies and select Xcode 15
+        run: |
+          brew install jq gum bash cmake ninja ccache llvm
+          printf '#!/bin/sh\nexit 0\n' | sudo tee /usr/local/bin/xcodes >/dev/null
+          sudo chmod +x /usr/local/bin/xcodes
+          XC=$(ls -d /Applications/Xcode_*.app | sort -V | head -1)
+          echo "DEVELOPER_DIR=$XC/Contents/Developer" >> "$GITHUB_ENV"
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
+          xcrun --find iig
+          /opt/homebrew/opt/llvm/bin/llvm-ar --version
+          mkdir -p "$CCACHE_WRAP"
+          for t in clang clang++; do
+            printf '#!/bin/sh\nexec ccache %s "$@"\n' "$(xcrun -find $t)" > "$CCACHE_WRAP/$t"
+            chmod +x "$CCACHE_WRAP/$t"
+          done
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: citrus-ccache-${{ env.TOPAZ_COMMIT }}-${{ hashFiles('.github/workflows/build-citrus.yml') }}
+          restore-keys: |
+            citrus-ccache-${{ env.TOPAZ_COMMIT }}-
+
+      - name: Prepare darwin-xnu-build with ios-topaz patches
+        run: |
+          git init -q dxb
+          git -C dxb fetch -q --depth 1 "$DXB_REPO" "$DXB_SHA"
+          git -C dxb checkout -q FETCH_HEAD
+          cp upstream/ios-topaz/xnu/patches/*.patch upstream/ios-topaz/xnu/patches/*.sh dxb/patches/
+          sed -i '' 's/ARCHS="x86_64 arm64e" VALID_ARCHS="x86_64 arm64e"/ARCHS="arm64" VALID_ARCHS="arm64" OTHER_CFLAGS="-mkernel -nostdinc -Wno-packed -mcpu=cortex-a53"/' dxb/build.sh
+          sed -i '' 's|export CC="$(xcrun -find clang)"|export CC="$CCACHE_WRAP/clang"|; s|export CXX="$(xcrun -find clang++)"|export CXX="$CCACHE_WRAP/clang++"|' dxb/build.sh
+
+      - name: Build upstream ios-topaz XNU tree
+        working-directory: dxb
+        run: |
+          ccache -z
+          bash build.sh
+          ccache -s
+
+      - name: Assemble out/upstream-artifacts for Citrus
+        run: |
+          mkdir -p out/upstream-artifacts/buildtree out/upstream-artifacts/xnu-kernel
+          mv dxb/build out/upstream-artifacts/buildtree/build
+          mkdir -p out/upstream-artifacts/buildtree/fakeroot/usr/local
+          mv dxb/fakeroot/usr/local/include out/upstream-artifacts/buildtree/fakeroot/usr/local/include
+          mv dxb/xnu out/upstream-artifacts/buildtree/xnu
+
+          SDK=$(xcrun --sdk macosx --show-sdk-path)
+          mkdir -p out/upstream-artifacts/buildtree/sdk-kernel-platform
+          cp -R "$SDK/System/Library/Frameworks/Kernel.framework/Versions/A/PrivateHeaders/platform" \
+            out/upstream-artifacts/buildtree/sdk-kernel-platform/ || true
+
+          cp -R dxb/fakeroot/System/Library/Kernels/. out/upstream-artifacts/xnu-kernel/
+          FIREHOSE_OBJ=$(find out/upstream-artifacts/buildtree/build -name 'firehose_buffer.o' | head -1)
+          if [ -z "$FIREHOSE_OBJ" ]; then
+            echo "firehose_buffer.o not found in build tree" >&2
+            exit 1
+          fi
+          cp "$FIREHOSE_OBJ" out/upstream-artifacts/firehose_buffer.o
+
+          # Apply 0002 baseline Citrus patch so base_files match citrus-gpu-source-manifest.json
+          patch -p1 --batch --fuzz=0 -d out/upstream-artifacts/buildtree/xnu \
+            -i "${{ github.workspace }}/kernel/patches/0002-sweet-console-display-stall-instrumentation.patch"
+
+      - name: Build Citrus GPU kernel
+        run: |
+          BUILD_NAME="${{ inputs.build_name || 'ci' }}"
+          OUT_DIR="out/citrus-gpu-${BUILD_NAME}"
+          ARGS=(--output-dir "$OUT_DIR")
+
+          MODE="${{ inputs.baseline_mode || 'none' }}"
+          if [ "$MODE" = "probe" ]; then
+            ARGS+=(--baseline-probe)
+          elif [ "$MODE" = "hardware" ]; then
+            ARGS+=(--baseline-hardware --firmware-dir devices/citrus-gpu-fw)
+          elif [ "$MODE" = "service" ]; then
+            ARGS+=(--baseline-service --firmware-dir devices/citrus-gpu-fw)
+          elif [ "$MODE" = "compositor" ]; then
+            ARGS+=(--baseline-compositor --firmware-dir devices/citrus-gpu-fw)
+          else
+            ARGS+=(--firmware-dir devices/citrus-gpu-fw)
+          fi
+
+          python3 tools/build-citrus-gpu.py "${ARGS[@]}"
+
+          mkdir -p out/ci-release
+          cp "$OUT_DIR/kernel.development.citrus" out/ci-release/
+          cp "$OUT_DIR/manifest.json" out/ci-release/
+          cp "$OUT_DIR/link.log" out/ci-release/
+          (cd out/ci-release && shasum -a 256 kernel.development.citrus > SHA256SUMS)
+          ls -la out/ci-release
+
+      - name: Upload Citrus kernel artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: citrus-xnu-kernel-${{ inputs.build_name || 'ci' }}
+          path: out/ci-release/
+          retention-days: 14
