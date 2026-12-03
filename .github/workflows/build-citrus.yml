@@ -123,6 +123,13 @@ jobs:
           fi
           cp "$FIREHOSE_OBJ" out/upstream-artifacts/firehose_buffer.o
 
+          # Match xnu.yml's buildtree.tgz exclusions so `make -n` always emits
+          # compile commands for targets not touched by 0002/0003 (e.g. start.o).
+          find out/upstream-artifacts/buildtree/build/xnu.obj \
+            \( -name '*.o' -o -name '*.cpo' -o -name '*.a' -o -name '*.unstripped' -o -name 'kernel.development.*' \) \
+            -type f -delete
+          find out/upstream-artifacts/buildtree/build/xnu.obj -name '*.dSYM' -type d -exec rm -rf {} +
+
           # Apply 0002 baseline Citrus patch so base_files match citrus-gpu-source-manifest.json
           patch -p1 --batch --fuzz=0 -d out/upstream-artifacts/buildtree/xnu \
             -i "${{ github.workspace }}/kernel/patches/0002-sweet-console-display-stall-instrumentation.patch"
