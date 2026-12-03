@@ -134,6 +134,10 @@ jobs:
           patch -p1 --batch --fuzz=0 -d out/upstream-artifacts/buildtree/xnu \
             -i "${{ github.workspace }}/kernel/patches/0002-sweet-console-display-stall-instrumentation.patch"
 
+          # Generate bsd/dev/sweet_touch_fw.h from devices/citrus-ft8719-fw.bin before
+          # build-citrus-gpu.py copies buildtree/xnu into its output directory.
+          python3 tools/embed-touch-fw.py
+
       - name: Build Citrus GPU kernel
         run: |
           BUILD_NAME="${{ inputs.build_name || 'ci' }}"
