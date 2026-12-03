@@ -31,7 +31,7 @@ concurrency:
 
 env:
   TOPAZ_REPO: https://github.com/MakrSas/ios-topaz.git
-  TOPAZ_COMMIT: e4772911e116ab4ab6c4ac1f38e6106fefe8b483
+  TOPAZ_COMMIT: 2665612a9eabb76b294cbc1b014132c6b89d09db
   DXB_REPO: https://github.com/blacktop/darwin-xnu-build
   DXB_SHA: 663906528d1cd5ea8fde7de6f16de73db9511549
   MACOS_VERSION: "13.5"
