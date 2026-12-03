@@ -61,7 +61,7 @@ jobs:
 
       - name: Install dependencies and select Xcode
         run: |
-          brew install jq gum bash cmake ninja ccache llvm
+          brew install jq gum bash cmake ninja ccache llvm lld
           printf '#!/bin/sh\nexit 0\n' | sudo tee /usr/local/bin/xcodes >/dev/null
           sudo chmod +x /usr/local/bin/xcodes
           ls -d /Applications/Xcode*.app
@@ -163,7 +163,33 @@ jobs:
           cp "$OUT_DIR/kernel.development.citrus" out/ci-release/
           cp "$OUT_DIR/manifest.json" out/ci-release/
           cp "$OUT_DIR/link.log" out/ci-release/
-          (cd out/ci-release && shasum -a 256 kernel.development.citrus > SHA256SUMS)
+
+          # Build standalone shim Image (same flags as tools/build-diagnostic.py)
+          mkdir -p out/shim-ci
+          CLANG=/opt/homebrew/opt/llvm/bin/clang
+          LD_LLD=/opt/homebrew/opt/lld/bin/ld.lld
+          for src in start.S diagnostic.c xnu-loader.c; do
+            obj="out/shim-ci/${src%.*}.o"
+            "$CLANG" --target=aarch64-none-elf -mcpu=cortex-a53 -O2 -ffreestanding -nostdlib -fno-pic \
+              -mgeneral-regs-only -mstrict-align -fno-stack-protector -fno-unwind-tables \
+              -fno-asynchronous-unwind-tables -Wall -Wextra -Werror -c "shim/$src" -o "$obj"
+          done
+          "$LD_LLD" -static --build-id=none --no-undefined -T shim/link.ld \
+            out/shim-ci/start.o out/shim-ci/diagnostic.o out/shim-ci/xnu-loader.o \
+            -o out/ci-release/shim.elf
+          "$LD_LLD" -static --build-id=none --no-undefined -T shim/link.ld \
+            out/shim-ci/start.o out/shim-ci/diagnostic.o out/shim-ci/xnu-loader.o \
+            --oformat=binary -o out/ci-release/shim-Image
+          python3 - <<'PY'
+          import pathlib, struct
+          img = pathlib.Path('out/ci-release/shim-Image')
+          raw = img.read_bytes()
+          image_size = struct.unpack_from('<Q', raw, 16)[0]
+          assert len(raw) <= image_size <= 1024 * 1024, f'Unexpected shim layout: {len(raw)} vs {image_size}'
+          img.write_bytes(raw + bytes(image_size - len(raw)))
+          PY
+
+          (cd out/ci-release && shasum -a 256 kernel.development.citrus shim-Image > SHA256SUMS)
           ls -la out/ci-release
 
       - name: Upload Citrus kernel artifact
