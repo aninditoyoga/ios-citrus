@@ -1,0 +1,56 @@
+name: Build Citrus Shim Image
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master, main]
+    paths:
+      - "shim/**"
+      - ".github/workflows/build-shim.yml"
+
+jobs:
+  build-shim:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout ios-citrus
+        uses: actions/checkout@v4
+
+      - name: Install clang and lld
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld
+
+      - name: Build shim-Image
+        run: |
+          mkdir -p out/shim-ci out/shim-release
+          for src in start.S diagnostic.c xnu-loader.c; do
+            obj="out/shim-ci/${src%.*}.o"
+            clang --target=aarch64-none-elf -mcpu=cortex-a53 -O2 -ffreestanding -nostdlib -fno-pic \
+              -mgeneral-regs-only -mstrict-align -fno-stack-protector -fno-unwind-tables \
+              -fno-asynchronous-unwind-tables -Wall -Wextra -Werror -c "shim/$src" -o "$obj"
+          done
+          ld.lld -static --build-id=none --no-undefined -T shim/link.ld \
+            out/shim-ci/start.o out/shim-ci/diagnostic.o out/shim-ci/xnu-loader.o \
+            -o out/shim-release/shim.elf
+          ld.lld -static --build-id=none --no-undefined -T shim/link.ld \
+            out/shim-ci/start.o out/shim-ci/diagnostic.o out/shim-ci/xnu-loader.o \
+            --oformat=binary -o out/shim-release/shim-Image
+          python3 - <<'PY'
+          import pathlib, struct
+          img = pathlib.Path('out/shim-release/shim-Image')
+          raw = img.read_bytes()
+          image_size = struct.unpack_from('<Q', raw, 16)[0]
+          assert len(raw) <= image_size <= 1024 * 1024, f'Unexpected shim layout: {len(raw)} vs {image_size}'
+          img.write_bytes(raw + bytes(image_size - len(raw)))
+          PY
+          (cd out/shim-release && sha256sum shim-Image shim.elf > SHA256SUMS)
+          ls -la out/shim-release
+
+      - name: Upload shim artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: citrus-shim-image
+          path: out/shim-release/
+          retention-days: 14
+
