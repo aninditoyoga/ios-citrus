@@ -1305,6 +1305,21 @@
  }
  
  static uint32_t
+@@ -373,6 +584,14 @@
+ 	if (s->bytesPerRow < (uint64_t)sweet_div_up(s->width, s->elementWidth) * s->bytesPerElement) {
+ 		return kIOReturnBadArgument;
+ 	}
++	/*
++	 * 4-byte surfaces go to the GPU only with rows 64-byte aligned (RedwoodGPU surfaceBuffer):
++	 * QuartzCore asks for 1080 * 4 = 4320, so the row is rounded up here and the client reads
++	 * the real row size back from the reply.
++	 */
++	if (s->bytesPerElement == 4 && s->elementWidth == 1 && s->elementHeight == 1) {
++		s->bytesPerRow = (s->bytesPerRow + SWEET_SURFACE_ROW_ALIGN - 1) & ~(uint32_t)(SWEET_SURFACE_ROW_ALIGN - 1);
++	}
+ 	end = (uint64_t)s->offset + (uint64_t)s->bytesPerRow * sweet_div_up(s->height, s->elementHeight);
+ 
+ 	OSArray *planes = OSDynamicCast(OSArray, props->getObject("IOSurfacePlaneInfo"));
 @@ -423,8 +642,10 @@
  	IOMemoryMap  *data;
  	IOMemoryMap  *state;
@@ -3769,7 +3784,7 @@
 +}
 --- a/iokit/Kernel/arm/RedwoodGPU.cpp
 +++ b/iokit/Kernel/arm/RedwoodGPU.cpp
-@@ -0,0 +1,1428 @@
+@@ -0,0 +1,1435 @@
 +/*
 + * From vcvkk/darwin-redwood (HackiOS), reused with the author's permission; topaz: the
 + * hardware is iokit/Kernel/arm/TopazAdreno.cpp (Adreno 610) and surfaces are SweetSurface.
@@ -4713,11 +4728,14 @@
 +	struct gpu_buffer * b = NULL;
 +	IOMemoryDescriptor * memory;
 +	uint64_t size, began = mach_absolute_time();
++	static uint32_t big_told;
++#define SB_WHY(s, why) do { if ((s)->allocSize > (8u << 20) && big_told++ < 200) IOLog("RedwoodGPU: big surface %u (%ux%u bpr %u, %u bytes, pool %d, wrapped %d, identity %d) refused: %s\n", (s)->id, (s)->width, (s)->height, (s)->bytesPerRow, (s)->allocSize, (int)(s)->gpuPool, (int)(s)->wrapped, (int)redwood_gpu_identity(), why); } while (0)
 +
 +	if (s == NULL) {
 +		return kIOReturnNotFound;
 +	}
 +	if (s->memory == NULL || s->kernelAddress() == 0) {
++		SB_WHY(s, "no memory or no kernel address");
 +		s->release();
 +		return kIOReturnUnsupported;
 +	}
@@ -4738,6 +4756,7 @@
 +				    "scanout slot %d%s\n", s->id, s->width, s->height, s->allocSize, (unsigned long long)phys,
 +				    (unsigned long long)length, s->scanoutSlot, s->wrapped ? ", client memory" : "");
 +			}
++			SB_WHY(s, "identity: not contiguous, over 64GB, or wrapDelta");
 +			s->release();
 +			return kIOReturnUnsupported;    /* (eagl.c then fills a texture from it and reads frames back) */
 +		}
@@ -4756,6 +4775,7 @@
 +		}
 +	}
 +	if (!s->gpuPool && (s->bytesPerElement != 4 || s->planeCount > 1 || (s->bytesPerRow & 63) != 0)) {
++		SB_WHY(s, "not BGRA or rows not 64-aligned");
 +		s->release();
 +		return kIOReturnUnsupported;
 +	}
@@ -4771,6 +4791,8 @@
 +		if (bmd != NULL && bmd->getLength() >= want) {
 +			size = want;
 +		} else if (!s->gpuPool) {
++			SB_WHY(s, "descriptor lacks 64 guard rows");
++			if (s->allocSize > (8u << 20) && big_told < 200) IOLog("RedwoodGPU: surface %u guard rows: bmd %p length %llu want %llu\n", s->id, bmd, bmd ? (unsigned long long)bmd->getLength() : 0ull, (unsigned long long)want);
 +			s->release();
 +			return kIOReturnUnsupported;
 +		}
