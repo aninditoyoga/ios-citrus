@@ -1,0 +1,63 @@
+name: Build Citrus GPU Userland
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master, main]
+    paths:
+      - "userland/**"
+      - "tools/build-citrus-mesa.py"
+      - "tools/build-citrus-eagl.py"
+      - "tools/package-citrus-gpu-userland.py"
+      - ".github/workflows/build-userland.yml"
+
+concurrency:
+  group: citrus-userland-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TOPAZ_REPO: https://github.com/MakrSas/ios-topaz.git
+  TOPAZ_COMMIT: e4772911e116ab4ab6c4ac1f38e6106fefe8b483
+
+jobs:
+  build-userland:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Checkout ios-citrus
+        uses: actions/checkout@v4
+
+      - name: Checkout upstream ios-topaz
+        run: |
+          git clone "$TOPAZ_REPO" upstream/ios-topaz
+          git -C upstream/ios-topaz checkout "$TOPAZ_COMMIT"
+
+      - name: Install dependencies and select Xcode
+        run: |
+          brew install bison flex
+          XC=$(ls -d /Applications/Xcode_15*.app /Applications/Xcode_*.app /Applications/Xcode.app 2>/dev/null | head -1)
+          echo "Selected Xcode: $XC"
+          echo "DEVELOPER_DIR=$XC/Contents/Developer" >> "$GITHUB_ENV"
+          sudo xcode-select -s "$XC"
+          xcrun --sdk iphoneos --show-sdk-path
+
+      - name: Build Mesa / Redwood bridge
+        run: python3 tools/build-citrus-mesa.py
+
+      - name: Build EAGL / loader / wrapper
+        run: python3 tools/build-citrus-eagl.py
+
+      - name: Package GPU userland candidate
+        run: |
+          python3 tools/package-citrus-gpu-userland.py
+          ls -lh out/citrus-gpu-userland/citrus-gpu-userland-candidate.zip
+
+      - name: Upload userland artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: citrus-gpu-userland-candidate
+          path: |
+            out/citrus-gpu-userland/citrus-gpu-userland-candidate.zip
+            out/citrus-gpu-userland/staging/manifest.json
+          retention-days: 14
+
