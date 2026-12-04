@@ -7,7 +7,7 @@
     "iokit/Kernel/arm/SweetSurface.cpp": "15c2a5a5be2bc3bee2c22f73dcb178e76d6e1774643764cea012fd3655ea43d6",
     "iokit/Kernel/arm/SweetSurface.h": "5c00a8d1071d9b5018c4eac6e30f0343efbb774df98dfd0e0238987851f7b70b"
   },
-  "patch_sha256": "f4b4e5b5927fd7f62cd091762c0028232fbbf2676b52a5443e7f64412c145986",
+  "patch_sha256": "b622743a4df3721711b6463a2dc8e233f6cd08b75268e7107e8fb81414604783",
   "upstream_commit": "e4772911e116ab4ab6c4ac1f38e6106fefe8b483",
   "selected_diffs": [
     [
