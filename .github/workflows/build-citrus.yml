@@ -21,6 +21,7 @@ on:
     paths:
       - "kernel/patches/**"
       - "kernel/drivers/**"
+      - "research/citrus-gpu-source-manifest.json"
       - "tools/build-citrus-gpu.py"
       - "tools/rebuild-kernel.py"
       - ".github/workflows/build-citrus.yml"
