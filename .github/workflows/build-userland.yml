@@ -45,7 +45,15 @@ jobs:
         run: python3 tools/build-citrus-mesa.py
 
       - name: Build EAGL / loader / wrapper
-        run: python3 tools/build-citrus-eagl.py
+        run: |
+          # Remove leftover glscale call in mkeagl.py that has no definition in upstream eagl.c
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path('userland/gpu/reference/mkeagl.py')
+          lines = p.read_text().splitlines(True)
+          p.write_text(''.join(l for l in lines if 'glViewport' not in l and 'eagl_scale_rect' not in l and 'glscale=N/D' not in l))
+          PY
+          python3 tools/build-citrus-eagl.py
 
       - name: Package GPU userland candidate
         run: |
