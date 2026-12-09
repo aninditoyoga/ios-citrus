@@ -25,6 +25,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('output', type=pathlib.Path)
 parser.add_argument('--ufs', action='store_true', help='Include UFS node; use ufsrw=0 for read-only probe')
 parser.add_argument('--display', action='store_true', help='Include native-sized iOS display service')
+parser.add_argument('--wlan', action='store_true', help='Keep /arm-io/wlan node (requires --ram-mib <= 1536 for MODEM_POOL_BASE)')
 parser.add_argument('--ram-mib', type=int, default=1024,
                     help='Kernel-managed RAM from 0x80000000 (1024 default; 1792 verified '
                          'free below the 0xf3c00000 reservation, ending at 0xf0000000). '
@@ -39,6 +40,8 @@ args = parser.parse_args()
 # 0x80000000..0xf3c00000 is System RAM with no reservation; stay below it.
 if not 256 <= args.ram_mib <= 1792 or args.ram_mib % 16:
     parser.error('--ram-mib must be a multiple of 16 between 256 and 1792')
+if args.wlan and args.ram_mib > 1536:
+    parser.error('--wlan requires --ram-mib <= 1536 so MODEM_POOL_BASE (0xE0000000) stays outside XNU RAM')
 if not 1 <= args.cpus <= 4:
     parser.error('--cpus must be 1-4: mkadt.py emits only the four Gold A73 nodes '
                  '(MPIDR 0x100-0x103) on the phone path')
@@ -52,7 +55,7 @@ for node in tree.children:
         cpu.props = [(name, flags, struct.pack('<I', 2000000000) if name == 'clock-frequency' else value)
                      for name, flags, value in cpu.props]
     elif node.name == 'arm-io':
-        node.children = [child for child in node.children if child.name != 'wlan' and
+        node.children = [child for child in node.children if (args.wlan or child.name != 'wlan') and
                          (args.display or child.name != 'disp0')]
         for child in node.children:
             if child.name == 'disp0':
@@ -71,4 +74,4 @@ destination = args.output
 destination.parent.mkdir(parents=True, exist_ok=True)
 destination.write_bytes(adt.serialize(tree))
 print(f'Wrote {destination}: {args.cpus} Gold core(s), {args.ram_mib} MiB at 0x80000000, '
-      f'UFS={args.ufs}, display={args.display}, WLAN=False')
+      f'UFS={args.ufs}, display={args.display}, WLAN={args.wlan}')

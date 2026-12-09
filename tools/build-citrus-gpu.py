@@ -16,6 +16,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import re
 import shlex
 import shutil
 import struct
@@ -104,6 +105,8 @@ def main():
                         help='GPU self-test + RedwoodGPU service with baseline display/AMFI (patched SweetSurface kept)')
     parser.add_argument('--baseline-compositor', action='store_true',
                         help='GPU service + AMFI dyld policy with baseline display (first CoreAnimation test)')
+    parser.add_argument('--wlan', action='store_true',
+                        help='Patch and rebuild TopazModem for Citrus (modem partition + citrus_fwtable.h)')
     args = parser.parse_args()
     if sum((args.baseline_probe, args.baseline_hardware, args.baseline_service, args.baseline_compositor)) > 1:
         parser.error('choose only one baseline test mode')
@@ -193,9 +196,25 @@ def main():
             text = text.replace('\tIOLog("TopazGPU: Adreno 610 ready, RedwoodGPU published\\n");', '')
             driver.write_text(text)
     records = firmware(args.firmware_dir.resolve() if args.firmware_dir else None, source)
+    if args.wlan:
+        modem = source / 'iokit/Kernel/arm/TopazModem.cpp'
+        fwtable = (ROOT / 'kernel/drivers/citrus_fwtable.h').read_text()
+        fw_files_m = re.search(r'static const struct \{ const char \*name; uint32_t off, size, crc; \} fw_files\[\] = \{.*?\};', fwtable, re.S)
+        fw_ext_m = re.search(r'static const struct \{ uint32_t off, len; \} fw_ext\[\] = \{.*?\};\nstatic const struct \{ const char \*path; uint32_t size; uint16_t ext, next; \} fw_all\[\] = \{.*?\};', fwtable, re.S)
+        if not fw_files_m or not fw_ext_m:
+            raise SystemExit('citrus_fwtable.h missing expected tables')
+        mtext = modem.read_text()
+        if 'static char fw_part[32] = "modem_a";' not in mtext:
+            raise SystemExit('TopazModem.cpp fw_part anchor missing')
+        mtext = mtext.replace('static char fw_part[32] = "modem_a";', 'static char fw_part[32] = "modem";', 1)
+        mtext, n1 = re.subn(r'static const struct \{ const char \*name; uint32_t off, size, crc; \} fw_files\[\] = \{.*?\};', fw_files_m.group(0), mtext, count=1, flags=re.S)
+        mtext, n2 = re.subn(r'static const struct \{ uint32_t off, len; \} fw_ext\[\] = \{.*?\};\s*static const struct \{ const char \*path; uint32_t size; uint16_t ext, next; \} fw_all\[\] = \{.*?\};', fw_ext_m.group(0), mtext, count=1, flags=re.S)
+        if n1 != 1 or n2 != 1:
+            raise SystemExit(f'TopazModem.cpp table replacement failed (n1={n1}, n2={n2})')
+        modem.write_text(mtext)
     manifest = {'hardware_tested': False, 'firmware': records, 'patch_sha256': sha(PATCH),
                 'baseline_patch_sha256': sha(ROOT / 'kernel/patches/0002-sweet-console-display-stall-instrumentation.patch'),
-                'page_size': 16384, 'gpu_default': 'off', 'raw_physical_pool': 'disabled',
+                'page_size': 16384, 'gpu_default': 'off', 'raw_physical_pool': 'disabled', 'wlan': args.wlan,
                 'baseline_probe': args.baseline_probe, 'baseline_hardware': args.baseline_hardware,
                 'baseline_service': args.baseline_service, 'baseline_compositor': args.baseline_compositor,
                 'vsync_timestamps': 'now,now,count' if args.baseline_compositor else 'baseline'}
@@ -236,6 +255,9 @@ def main():
         if not (args.baseline_hardware or args.baseline_service):
             compile_new(build, 'bsd', 'sweet_amfi.o', 'sweet_sample.o', 'bsd/kern/sweet_amfi.c')
             targets.append(('bsd', 'sweet_amfi.o'))
+    if args.wlan:
+        compile_new(build, 'iokit', 'TopazModem.cpo', 'SweetFramebuffer.cpo', 'iokit/Kernel/arm/TopazModem.cpp')
+        targets.append(('iokit', 'TopazModem.cpo'))
     link = build.ART / 'xnu-kernel/kernel.development.sweet.link'
     archive = OUT / 'citrus.a'
     shutil.copyfile(link / 'kernel.development.sweet.a', archive)

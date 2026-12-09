@@ -16,6 +16,10 @@ on:
           - hardware
           - service
           - compositor
+      wlan:
+        description: "Enable experimental Citrus Wi-Fi (TopazModem with modem partition & citrus_fwtable.h)"
+        default: false
+        type: boolean
   push:
     branches: [master, main]
     paths:
@@ -156,6 +160,10 @@ jobs:
             ARGS+=(--baseline-compositor --firmware-dir devices/citrus-gpu-fw)
           else
             ARGS+=(--firmware-dir devices/citrus-gpu-fw)
+          fi
+
+          if [ "${{ inputs.wlan }}" = "true" ]; then
+            ARGS+=(--wlan)
           fi
 
           python3 tools/build-citrus-gpu.py "${ARGS[@]}"
