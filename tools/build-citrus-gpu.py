@@ -196,9 +196,52 @@ def main():
             text = text.replace('\tIOLog("TopazGPU: Adreno 610 ready, RedwoodGPU published\\n");', '')
             driver.write_text(text)
     records = firmware(args.firmware_dir.resolve() if args.firmware_dir else None, source)
-    nvt_patch = ROOT / 'kernel/patches/0004-citrus-nvt-touch.patch'
-    if nvt_patch.exists():
-        subprocess.run(['patch', '-p1', '--batch', '--fuzz=0', '-d', str(source), '-i', str(nvt_patch)], check=True)
+    nvt_hdr = ROOT / 'kernel/drivers/citrus_nvt_touch.h'
+    if nvt_hdr.exists():
+        shutil.copyfile(nvt_hdr, source / 'bsd/dev/citrus_nvt_touch.h')
+        touch_c = source / 'bsd/dev/sweet_touch.c'
+        t = touch_c.read_text()
+        repls = [
+            ('static void\ncitrus_touch_probe_thread(',
+             '#include "citrus_nvt_touch.h"\n\nstatic void\ncitrus_touch_probe_thread('),
+            ('citrus_touch_probe_mode == 10) && halted)',
+             'citrus_touch_probe_mode == 10 || citrus_touch_probe_mode == 11) && halted)'),
+            ('if (citrus_touch_probe_mode == 10) {\n'
+             '\t\t/* Bring the application up, then read reports and publish HID. */\n'
+             '\t\tif (citrus_touch_bitbang_bringup()) {\n'
+             '\t\t\tcitrus_touch_report_loop();\n'
+             '\t\t} else {\n'
+             '\t\t\tprintf("CITRUS TOUCH: mode10 bring-up failed\\n");\n'
+             '\t\t}\n'
+             '\t\tgoto out;\n'
+             '\t}',
+             'if (citrus_touch_probe_mode == 10) {\n'
+             '\t\t/* Bring the application up, then read reports and publish HID. */\n'
+             '\t\tif (citrus_touch_bitbang_bringup()) {\n'
+             '\t\t\tcitrus_touch_report_loop();\n'
+             '\t\t} else if (citrus_nvt_bringup()) {\n'
+             '\t\t\tcitrus_nvt_report_loop();\n'
+             '\t\t} else {\n'
+             '\t\t\tprintf("CITRUS TOUCH: mode10 bring-up failed\\n");\n'
+             '\t\t}\n'
+             '\t\tgoto out;\n'
+             '\t}\n'
+             '\tif (citrus_touch_probe_mode == 11) {\n'
+             '\t\tif (citrus_nvt_bringup()) {\n'
+             '\t\t\tcitrus_nvt_report_loop();\n'
+             '\t\t} else {\n'
+             '\t\t\tprintf("CITRUS TOUCH: mode11 NVT bring-up failed\\n");\n'
+             '\t\t}\n'
+             '\t\tgoto out;\n'
+             '\t}'),
+            ('citrus_touch_probe_mode < 1 || citrus_touch_probe_mode > 10)',
+             'citrus_touch_probe_mode < 1 || citrus_touch_probe_mode > 11)'),
+        ]
+        for old, new in repls:
+            if old not in t:
+                raise SystemExit(f'sweet_touch.c missing anchor: {old[:60]!r}')
+            t = t.replace(old, new, 1)
+        touch_c.write_text(t)
     if args.wlan:
         modem = source / 'iokit/Kernel/arm/TopazModem.cpp'
         fwtable = (ROOT / 'kernel/drivers/citrus_fwtable.h').read_text()
