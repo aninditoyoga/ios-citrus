@@ -262,7 +262,11 @@ def main():
     archive = OUT / 'citrus.a'
     shutil.copyfile(link / 'kernel.development.sweet.a', archive)
     manifest['upstream_archive_sha256'] = sha(link / 'kernel.development.sweet.a')
-    subprocess.run(['/opt/homebrew/opt/llvm/bin/llvm-ar', 'r', str(archive),
+    llvm_ar = (shutil.which('llvm-ar')
+               or next((p for p in ('/opt/homebrew/opt/llvm/bin/llvm-ar',
+                                    '/usr/local/opt/llvm/bin/llvm-ar') if Path(p).exists()),
+                       '/opt/homebrew/opt/llvm/bin/llvm-ar'))
+    subprocess.run([llvm_ar, 'r', str(archive),
                     *[str(OUT / name) for _, name in targets]], check=True)
     arguments = shlex.split((link / 'kernel.development.sweet.linkarguments').read_text())
     arguments = [x for x in arguments if not x.startswith('-L/Users/runner/') and x not in

@@ -68,7 +68,11 @@ def main():
     link = ART / 'xnu-kernel/kernel.development.sweet.link'
     archive = OUT / 'citrus.a'
     shutil.copyfile(link / 'kernel.development.sweet.a', archive)
-    subprocess.run(['/opt/homebrew/opt/llvm/bin/llvm-ar', 'r', str(archive),
+    llvm_ar = (shutil.which('llvm-ar')
+               or next((p for p in ('/opt/homebrew/opt/llvm/bin/llvm-ar',
+                                    '/usr/local/opt/llvm/bin/llvm-ar') if pathlib.Path(p).exists()),
+                       '/opt/homebrew/opt/llvm/bin/llvm-ar'))
+    subprocess.run([llvm_ar, 'r', str(archive),
                     *[str(OUT / target) for _, target in targets]], check=True)
     args = shlex.split((link / 'kernel.development.sweet.linkarguments').read_text())
     # The final rename is for static kernel collections, not this raw kernel.

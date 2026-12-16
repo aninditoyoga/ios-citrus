@@ -51,9 +51,9 @@ env:
 
 jobs:
   build:
-    # macos-14 is no longer supported; use macos-15 and prefer Xcode 15.x if present
+    # macos-14 is no longer supported; use macos-15-intel to avoid arm64 runner capacity queues
     # (Xcode 15's iig matches the xnu-8796 IORPC ABI).
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 120
     steps:
       - name: Checkout ios-citrus
@@ -76,7 +76,7 @@ jobs:
           sudo xcode-select -s "$XC"
           xcodebuild -version
           xcrun --find iig
-          /opt/homebrew/opt/llvm/bin/llvm-ar --version
+          "$(brew --prefix)/opt/llvm/bin/llvm-ar" --version
           mkdir -p "$CCACHE_WRAP"
           for t in clang clang++; do
             printf '#!/bin/sh\nexec ccache %s "$@"\n' "$(xcrun -find $t)" > "$CCACHE_WRAP/$t"
@@ -87,9 +87,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.ccache
-          key: citrus-ccache-${{ env.TOPAZ_COMMIT }}-${{ hashFiles('.github/workflows/build-citrus.yml') }}
+          key: citrus-ccache-${{ runner.arch }}-${{ env.TOPAZ_COMMIT }}-${{ hashFiles('.github/workflows/build-citrus.yml') }}
           restore-keys: |
-            citrus-ccache-${{ env.TOPAZ_COMMIT }}-
+            citrus-ccache-${{ runner.arch }}-${{ env.TOPAZ_COMMIT }}-
 
       - name: Prepare darwin-xnu-build with ios-topaz patches
         run: |
@@ -194,8 +194,9 @@ jobs:
 
           # Build standalone shim Image (same flags as tools/build-diagnostic.py)
           mkdir -p out/shim-ci
-          CLANG=/opt/homebrew/opt/llvm/bin/clang
-          LD_LLD=/opt/homebrew/opt/lld/bin/ld.lld
+          BREW_PREFIX=$(brew --prefix)
+          CLANG="$BREW_PREFIX/opt/llvm/bin/clang"
+          LD_LLD="$BREW_PREFIX/opt/lld/bin/ld.lld"
           for src in start.S diagnostic.c xnu-loader.c; do
             obj="out/shim-ci/${src%.*}.o"
             "$CLANG" --target=aarch64-none-elf -mcpu=cortex-a53 -O2 -ffreestanding -nostdlib -fno-pic \
