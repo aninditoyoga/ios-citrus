@@ -66,7 +66,11 @@ jobs:
 
       - name: Install dependencies and select Xcode
         run: |
-          brew install jq gum bash cmake ninja ccache llvm lld
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          export HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
+          for pkg in jq gum ccache llvm lld; do
+            brew list "$pkg" >/dev/null 2>&1 || brew install "$pkg"
+          done
           printf '#!/bin/sh\nexit 0\n' | sudo tee /usr/local/bin/xcodes >/dev/null
           sudo chmod +x /usr/local/bin/xcodes
           ls -d /Applications/Xcode*.app
