@@ -119,9 +119,9 @@ jobs:
       - name: Build upstream ios-topaz XNU tree
         working-directory: dxb
         run: |
-          ccache -z
+          command -v ccache >/dev/null 2>&1 && ccache -z || true
           bash build.sh
-          ccache -s
+          command -v ccache >/dev/null 2>&1 && ccache -s || true
 
       - name: Assemble out/upstream-artifacts for Citrus
         run: |
