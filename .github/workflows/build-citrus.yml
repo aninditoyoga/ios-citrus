@@ -139,6 +139,25 @@ jobs:
           patch -p1 --batch --fuzz=0 -d out/upstream-artifacts/buildtree/xnu \
             -i "${{ github.workspace }}/kernel/patches/0002-sweet-console-display-stall-instrumentation.patch"
 
+          # Point early framebuffer Stage 0 and TTBR0/TTBR1 mappings to Citrus FB (0x5c000000)
+          # instead of Sweet FB (0x9c000000); otherwise arm_init() data-aborts on sweet_early_mark(1).
+          python3 - <<'PY'
+          from pathlib import Path
+          xnu = Path('out/upstream-artifacts/buildtree/xnu')
+          start_s = xnu / 'osfmk/arm64/start.s'
+          s = start_s.read_text()
+          assert '0x9c000000 + 2368 * 4320' in s and 'MOV64\tx10, 0x9c000000' in s, 'start.s missing expected 0x9c000000'
+          s = s.replace('0x9c000000 + 2368 * 4320', '0x5c000000 + 2308 * 4320', 1)
+          s = s.replace('MOV64\tx10, 0x9c000000', 'MOV64\tx10, 0x5c000000', 1)
+          start_s.write_text(s)
+
+          vm_init = xnu / 'osfmk/arm64/arm_vm_init.c'
+          v = vm_init.read_text()
+          assert '0x9c000000ULL' in v, 'arm_vm_init.c missing expected 0x9c000000ULL'
+          v = v.replace('0x9c000000ULL', '0x5c000000ULL', 1)
+          vm_init.write_text(v)
+          PY
+
           # Generate bsd/dev/sweet_touch_fw.h from devices/citrus-ft8719-fw.bin before
           # build-citrus-gpu.py copies buildtree/xnu into its output directory.
           python3 tools/embed-touch-fw.py
