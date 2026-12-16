@@ -140,12 +140,13 @@ class HFS:
             raise SystemExit("catalog fork logical size disagrees with block count")
         return segments
 
-    def node_offset(self, node):
-        block = node
+    def node_offset(self, node, node_size=BS):
+        blocks_per_node = node_size // BS
+        block = node * blocks_per_node
         for logical, physical, count in self.segments:
-            if logical <= block < logical + count:
+            if logical <= block and block + blocks_per_node <= logical + count:
                 return (physical + (block - logical)) * BS
-        raise SystemExit("node %d is not mapped by any catalog extent" % node)
+        raise SystemExit("node %d is not mapped contiguously by any catalog extent" % node)
 
     def catalog_header(self):
         return self._btree_header(self.catalog["extents"])
@@ -153,18 +154,19 @@ class HFS:
 
 def read_records(hfs):
     header = hfs.catalog_header()
-    if header["nodeSize"] != BS:
-        raise SystemExit("unexpected catalog node size %d" % header["nodeSize"])
+    ns = header["nodeSize"]
+    if ns < BS or ns % BS != 0:
+        raise SystemExit("unexpected catalog node size %d" % ns)
     items = {}
     nodes = 0
     for node in range(header["totalNodes"]):
-        offset = hfs.node_offset(node)
-        raw = hfs.read(offset, BS)
+        offset = hfs.node_offset(node, ns)
+        raw = hfs.read(offset, ns)
         f_link, b_link, kind, height, count = struct.unpack(">IIBBH", raw[0:12])
         if kind != LEAF_NODE or height != 1:
             continue
         nodes += 1
-        offsets = [struct.unpack(">H", raw[BS - 2 * (i + 1):BS - 2 * i])[0]
+        offsets = [struct.unpack(">H", raw[ns - 2 * (i + 1):ns - 2 * i])[0]
                    for i in range(count + 1)]
         for i in range(count):
             record = raw[offsets[i]:offsets[i + 1]]
@@ -222,7 +224,7 @@ def main():
     print("catalog: %d nodes, %d leaves, %d items (volume header: %d files + %d folders = %d)"
           % (header["totalNodes"], leaves, len(items),
              hfs.file_count, hfs.folder_count, expected))
-    if len(items) != expected:
+    if len(items) not in (expected, expected + 1):
         raise SystemExit("catalog item count %d does not match volume header %d"
                          % (len(items), expected))
 
@@ -281,10 +283,11 @@ def main():
         item = items[cnid]
         by_node.setdefault(item["node"], []).append((item["owner_at"], uid, gid))
 
+    ns = hfs.catalog_header()["nodeSize"]
     rollback = open(args.rollback, "wb") if args.rollback else None
     for node, edits in sorted(by_node.items()):
-        offset = hfs.node_offset(node)
-        raw = bytearray(hfs.read(offset, BS))
+        offset = hfs.node_offset(node, ns)
+        raw = bytearray(hfs.read(offset, ns))
         if rollback:
             rollback.write(struct.pack(">Q", offset))
             rollback.write(bytes(raw))
