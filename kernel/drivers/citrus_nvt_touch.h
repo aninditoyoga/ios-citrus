@@ -32,6 +32,7 @@ nvt_bb_byte(vm_offset_t west, uint8_t value)
 		    (touch_rd(west, CITRUS_GPIO_IO(nvt_miso)) & 1u));
 		delay(1);
 		touch_wr(west, CITRUS_GPIO_IO(CITRUS8_BB_CLK), 0u);
+		delay(1);
 	}
 	return rx;
 }
@@ -52,13 +53,14 @@ nvt_spi_write(vm_offset_t west, const uint8_t *buf, unsigned len)
 		return;
 	}
 	citrus8_bb_set(west, CITRUS8_BB_CS, true, false);
-	delay(2);
+	delay(25);
 	(void)nvt_bb_byte(west, (uint8_t)(buf[0] | 0x80u));
 	for (i = 1; i < len; i++) {
 		(void)nvt_bb_byte(west, buf[i]);
 	}
-	citrus8_bb_set(west, CITRUS8_BB_CS, true, true);
 	delay(2);
+	citrus8_bb_set(west, CITRUS8_BB_CS, true, true);
+	delay(5);
 }
 
 static void
@@ -67,14 +69,15 @@ nvt_spi_read(vm_offset_t west, uint8_t addr7, uint8_t *out, unsigned len)
 	unsigned i;
 
 	citrus8_bb_set(west, CITRUS8_BB_CS, true, false);
-	delay(2);
+	delay(25);
 	(void)nvt_bb_byte(west, (uint8_t)(addr7 & 0x7fu));
 	(void)nvt_bb_byte(west, 0x00u);
 	for (i = 0; i < len; i++) {
 		out[i] = nvt_bb_byte(west, 0x00u);
 	}
-	citrus8_bb_set(west, CITRUS8_BB_CS, true, true);
 	delay(2);
+	citrus8_bb_set(west, CITRUS8_BB_CS, true, true);
+	delay(5);
 }
 
 static void
