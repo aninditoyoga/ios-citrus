@@ -34,6 +34,8 @@ def compile_object(component, target):
                 if ('/clang ' in line or '/clang++ ' in line) and ' -c ' in line
                 and 'replacecontents' not in line]
     if result.returncode or not commands:
+        print('--- MAKE STDOUT ---\n' + result.stdout[-3000:])
+        print('--- MAKE STDERR ---\n' + result.stderr[-2000:])
         raise RuntimeError(f'Cannot obtain compile command for {target}; see make log')
     command = shlex.split(commands[-1])
     command = ['-mmacosx-version-min=14.0' if x.startswith('-mmacosx-version-min=') else x
