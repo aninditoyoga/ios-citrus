@@ -68,9 +68,12 @@ jobs:
         run: |
           export HOMEBREW_NO_AUTO_UPDATE=1
           export HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
-          for pkg in jq gum ccache llvm lld; do
-            brew list "$pkg" >/dev/null 2>&1 || brew install "$pkg"
+          command -v jq >/dev/null 2>&1 || brew install --force-bottle jq || true
+          for pkg in ccache llvm lld; do
+            brew list "$pkg" >/dev/null 2>&1 || brew install --force-bottle "$pkg" || true
           done
+          printf '#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  if [ "$1" = "--" ]; then shift; exec "$@"; fi\n  shift\ndone\nexit 0\n' | sudo tee /usr/local/bin/gum >/dev/null
+          sudo chmod +x /usr/local/bin/gum
           printf '#!/bin/sh\nexit 0\n' | sudo tee /usr/local/bin/xcodes >/dev/null
           sudo chmod +x /usr/local/bin/xcodes
           ls -d /Applications/Xcode*.app
@@ -80,10 +83,19 @@ jobs:
           sudo xcode-select -s "$XC"
           xcodebuild -version
           xcrun --find iig
-          "$(brew --prefix)/opt/llvm/bin/llvm-ar" --version
+          BREW_PREFIX=$(brew --prefix)
+          if [ -x "$BREW_PREFIX/opt/llvm/bin/llvm-ar" ]; then
+            "$BREW_PREFIX/opt/llvm/bin/llvm-ar" --version
+          else
+            echo "llvm-ar not bottled; build-citrus-gpu.py will use xcrun ar"
+          fi
           mkdir -p "$CCACHE_WRAP"
           for t in clang clang++; do
-            printf '#!/bin/sh\nexec ccache %s "$@"\n' "$(xcrun -find $t)" > "$CCACHE_WRAP/$t"
+            if command -v ccache >/dev/null 2>&1; then
+              printf '#!/bin/sh\nexec ccache %s "$@"\n' "$(xcrun -find $t)" > "$CCACHE_WRAP/$t"
+            else
+              printf '#!/bin/sh\nexec %s "$@"\n' "$(xcrun -find $t)" > "$CCACHE_WRAP/$t"
+            fi
             chmod +x "$CCACHE_WRAP/$t"
           done
 
@@ -196,33 +208,36 @@ jobs:
           cp "$OUT_DIR/manifest.json" out/ci-release/
           cp "$OUT_DIR/link.log" out/ci-release/
 
-          # Build standalone shim Image (same flags as tools/build-diagnostic.py)
-          mkdir -p out/shim-ci
           BREW_PREFIX=$(brew --prefix)
           CLANG="$BREW_PREFIX/opt/llvm/bin/clang"
           LD_LLD="$BREW_PREFIX/opt/lld/bin/ld.lld"
-          for src in start.S diagnostic.c xnu-loader.c; do
-            obj="out/shim-ci/${src%.*}.o"
-            "$CLANG" --target=aarch64-none-elf -mcpu=cortex-a53 -O2 -ffreestanding -nostdlib -fno-pic \
-              -mgeneral-regs-only -mstrict-align -fno-stack-protector -fno-unwind-tables \
-              -fno-asynchronous-unwind-tables -Wall -Wextra -Werror -c "shim/$src" -o "$obj"
-          done
-          "$LD_LLD" -static --build-id=none --no-undefined -T shim/link.ld \
-            out/shim-ci/start.o out/shim-ci/diagnostic.o out/shim-ci/xnu-loader.o \
-            -o out/ci-release/shim.elf
-          "$LD_LLD" -static --build-id=none --no-undefined -T shim/link.ld \
-            out/shim-ci/start.o out/shim-ci/diagnostic.o out/shim-ci/xnu-loader.o \
-            --oformat=binary -o out/ci-release/shim-Image
-          python3 - <<'PY'
-          import pathlib, struct
-          img = pathlib.Path('out/ci-release/shim-Image')
-          raw = img.read_bytes()
-          image_size = struct.unpack_from('<Q', raw, 16)[0]
-          assert len(raw) <= image_size <= 1024 * 1024, f'Unexpected shim layout: {len(raw)} vs {image_size}'
-          img.write_bytes(raw + bytes(image_size - len(raw)))
-          PY
-
-          (cd out/ci-release && shasum -a 256 kernel.development.citrus shim-Image > SHA256SUMS)
+          if [ -x "$CLANG" ] && [ -x "$LD_LLD" ]; then
+            mkdir -p out/shim-ci
+            for src in start.S diagnostic.c xnu-loader.c; do
+              obj="out/shim-ci/${src%.*}.o"
+              "$CLANG" --target=aarch64-none-elf -mcpu=cortex-a53 -O2 -ffreestanding -nostdlib -fno-pic \
+                -mgeneral-regs-only -mstrict-align -fno-stack-protector -fno-unwind-tables \
+                -fno-asynchronous-unwind-tables -Wall -Wextra -Werror -c "shim/$src" -o "$obj"
+            done
+            "$LD_LLD" -static --build-id=none --no-undefined -T shim/link.ld \
+              out/shim-ci/start.o out/shim-ci/diagnostic.o out/shim-ci/xnu-loader.o \
+              -o out/ci-release/shim.elf
+            "$LD_LLD" -static --build-id=none --no-undefined -T shim/link.ld \
+              out/shim-ci/start.o out/shim-ci/diagnostic.o out/shim-ci/xnu-loader.o \
+              --oformat=binary -o out/ci-release/shim-Image
+            python3 - <<'PY'
+            import pathlib, struct
+            img = pathlib.Path('out/ci-release/shim-Image')
+            raw = img.read_bytes()
+            image_size = struct.unpack_from('<Q', raw, 16)[0]
+            assert len(raw) <= image_size <= 1024 * 1024, f'Unexpected shim layout: {len(raw)} vs {image_size}'
+            img.write_bytes(raw + bytes(image_size - len(raw)))
+            PY
+            (cd out/ci-release && shasum -a 256 kernel.development.citrus shim-Image > SHA256SUMS)
+          else
+            echo "Skipping shim-Image (llvm/lld bottle unavailable; use build-shim.yml)"
+            (cd out/ci-release && shasum -a 256 kernel.development.citrus > SHA256SUMS)
+          fi
           ls -la out/ci-release
 
       - name: Upload Citrus kernel artifact

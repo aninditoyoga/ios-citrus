@@ -71,8 +71,9 @@ def main():
     llvm_ar = (shutil.which('llvm-ar')
                or next((p for p in ('/opt/homebrew/opt/llvm/bin/llvm-ar',
                                     '/usr/local/opt/llvm/bin/llvm-ar') if pathlib.Path(p).exists()),
-                       '/opt/homebrew/opt/llvm/bin/llvm-ar'))
-    subprocess.run([llvm_ar, 'r', str(archive),
+                       None))
+    ar_cmd = [llvm_ar, 'r'] if llvm_ar else ['xcrun', 'ar', 'rs']
+    subprocess.run([*ar_cmd, str(archive),
                     *[str(OUT / target) for _, target in targets]], check=True)
     args = shlex.split((link / 'kernel.development.sweet.linkarguments').read_text())
     # The final rename is for static kernel collections, not this raw kernel.

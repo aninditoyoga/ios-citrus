@@ -265,8 +265,9 @@ def main():
     llvm_ar = (shutil.which('llvm-ar')
                or next((p for p in ('/opt/homebrew/opt/llvm/bin/llvm-ar',
                                     '/usr/local/opt/llvm/bin/llvm-ar') if Path(p).exists()),
-                       '/opt/homebrew/opt/llvm/bin/llvm-ar'))
-    subprocess.run([llvm_ar, 'r', str(archive),
+                       None))
+    ar_cmd = [llvm_ar, 'r'] if llvm_ar else ['xcrun', 'ar', 'rs']
+    subprocess.run([*ar_cmd, str(archive),
                     *[str(OUT / name) for _, name in targets]], check=True)
     arguments = shlex.split((link / 'kernel.development.sweet.linkarguments').read_text())
     arguments = [x for x in arguments if not x.startswith('-L/Users/runner/') and x not in
