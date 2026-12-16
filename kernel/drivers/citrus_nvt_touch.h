@@ -14,6 +14,28 @@
 #define NVT_EVENT_HOST_CMD       0x50u
 #define NVT_EVENT_RESET_COMPLETE 0x60u
 
+static unsigned nvt_mosi = CITRUS9_MOSI;
+static unsigned nvt_miso = CITRUS9_MISO;
+
+static uint8_t
+nvt_bb_byte(vm_offset_t west, uint8_t value)
+{
+	uint8_t rx = 0;
+	int bit;
+
+	for (bit = 7; bit >= 0; bit--) {
+		touch_wr(west, CITRUS_GPIO_IO(nvt_mosi),
+		    (value >> bit) & 1u ? 2u : 0u);
+		delay(1);
+		touch_wr(west, CITRUS_GPIO_IO(CITRUS8_BB_CLK), 2u);
+		rx = (uint8_t)((rx << 1) |
+		    (touch_rd(west, CITRUS_GPIO_IO(nvt_miso)) & 1u));
+		delay(1);
+		touch_wr(west, CITRUS_GPIO_IO(CITRUS8_BB_CLK), 0u);
+	}
+	return rx;
+}
+
 static uint32_t
 nvt_le32(const uint8_t *p)
 {
@@ -31,10 +53,9 @@ nvt_spi_write(vm_offset_t west, const uint8_t *buf, unsigned len)
 	}
 	citrus8_bb_set(west, CITRUS8_BB_CS, true, false);
 	delay(2);
-	(void)citrus9_bb_byte(west, CITRUS9_MOSI, CITRUS9_MISO,
-	    (uint8_t)(buf[0] | 0x80u));
+	(void)nvt_bb_byte(west, (uint8_t)(buf[0] | 0x80u));
 	for (i = 1; i < len; i++) {
-		(void)citrus9_bb_byte(west, CITRUS9_MOSI, CITRUS9_MISO, buf[i]);
+		(void)nvt_bb_byte(west, buf[i]);
 	}
 	citrus8_bb_set(west, CITRUS8_BB_CS, true, true);
 	delay(2);
@@ -47,11 +68,10 @@ nvt_spi_read(vm_offset_t west, uint8_t addr7, uint8_t *out, unsigned len)
 
 	citrus8_bb_set(west, CITRUS8_BB_CS, true, false);
 	delay(2);
-	(void)citrus9_bb_byte(west, CITRUS9_MOSI, CITRUS9_MISO,
-	    (uint8_t)(addr7 & 0x7fu));
-	(void)citrus9_bb_byte(west, CITRUS9_MOSI, CITRUS9_MISO, 0x00u);
+	(void)nvt_bb_byte(west, (uint8_t)(addr7 & 0x7fu));
+	(void)nvt_bb_byte(west, 0x00u);
 	for (i = 0; i < len; i++) {
-		out[i] = citrus9_bb_byte(west, CITRUS9_MOSI, CITRUS9_MISO, 0x00u);
+		out[i] = nvt_bb_byte(west, 0x00u);
 	}
 	citrus8_bb_set(west, CITRUS8_BB_CS, true, true);
 	delay(2);
@@ -144,19 +164,27 @@ citrus_nvt_bringup(void)
 		printf("CITRUS NVT: GPIO mapping failed\n");
 		return false;
 	}
-	citrus8_bb_set(west, CITRUS9_MOSI, true, false);
 	citrus8_bb_set(west, CITRUS8_BB_CLK, true, false);
 	citrus8_bb_set(west, CITRUS8_BB_CS, true, true);
-	citrus8_bb_set(west, CITRUS9_MISO, false, false);
+	citrus_gpio(west, CITRUS_PIN_IRQ, 0, 0, 8, false, false);
 	citrus7_reset(south, 20);
 	touch_wait(20);
 
-	nvt_bootloader_reset(west);
-	nvt_set_page(west, NVT_TRIMID_ADDR);
-	nvt_spi_read(west, (uint8_t)(NVT_TRIMID_ADDR & 0x7fu), id, 6);
-	printf("CITRUS NVT: trim id %02x %02x %02x %02x %02x %02x irq93=%#x\n",
-	    id[0], id[1], id[2], id[3], id[4], id[5],
-	    touch_rd(west, CITRUS_GPIO_IO(CITRUS_PIN_IRQ)) & 1u);
+	for (i = 0; i < 2; i++) {
+		nvt_mosi = (i == 0) ? CITRUS9_MOSI : CITRUS9_MISO;
+		nvt_miso = (i == 0) ? CITRUS9_MISO : CITRUS9_MOSI;
+		citrus8_bb_set(west, nvt_mosi, true, false);
+		citrus8_bb_set(west, nvt_miso, false, false);
+		nvt_bootloader_reset(west);
+		nvt_set_page(west, NVT_TRIMID_ADDR);
+		nvt_spi_read(west, (uint8_t)(NVT_TRIMID_ADDR & 0x7fu), id, 6);
+		printf("CITRUS NVT: mosi=%u miso=%u trim id %02x %02x %02x %02x %02x %02x irq93=%#x\n",
+		    nvt_mosi, nvt_miso, id[0], id[1], id[2], id[3], id[4], id[5],
+		    touch_rd(west, CITRUS_GPIO_IO(CITRUS_PIN_IRQ)) & 1u);
+		if (id[3] == 0x72u && id[4] == 0x66u && id[5] == 0x03u) {
+			break;
+		}
+	}
 	if (id[3] != 0x72u || id[4] != 0x66u || id[5] != 0x03u) {
 		printf("CITRUS NVT: unexpected chip trim id\n");
 		return false;
@@ -298,3 +326,4 @@ citrus_nvt_report_loop(void)
 		touch_wait(2);
 	}
 }
+
