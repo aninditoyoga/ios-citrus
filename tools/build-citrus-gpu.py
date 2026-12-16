@@ -196,6 +196,9 @@ def main():
             text = text.replace('\tIOLog("TopazGPU: Adreno 610 ready, RedwoodGPU published\\n");', '')
             driver.write_text(text)
     records = firmware(args.firmware_dir.resolve() if args.firmware_dir else None, source)
+    nvt_patch = ROOT / 'kernel/patches/0004-citrus-nvt-touch.patch'
+    if nvt_patch.exists():
+        subprocess.run(['patch', '-p1', '--batch', '--fuzz=0', '-d', str(source), '-i', str(nvt_patch)], check=True)
     if args.wlan:
         modem = source / 'iokit/Kernel/arm/TopazModem.cpp'
         fwtable = (ROOT / 'kernel/drivers/citrus_fwtable.h').read_text()

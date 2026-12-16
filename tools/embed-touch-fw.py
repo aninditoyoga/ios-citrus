@@ -20,6 +20,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SRC = ROOT / 'devices/citrus-ft8719-fw.bin'
+NVT_SRC = ROOT / 'devices/nt33672a_tianma_novatek_ts_fw.bin'
 DST = ROOT / 'out/upstream-artifacts/buildtree/xnu/bsd/dev/sweet_touch_fw.h'
 APP_INFO_OFFSET = 0x100
 
@@ -46,6 +47,27 @@ def build(src=SRC):
         out.append('    "' + ''.join('\\x%02x' % b for b in chunk) + '"')
     out.append('    ;')
     out.append(f'static const unsigned int citrus_ft8719_fw_len = {len(app)}u;')
+    if NVT_SRC.exists():
+        nvt_data = NVT_SRC.read_bytes()
+        nvt_len = 0
+        for sector in range(len(nvt_data) // 4096, 0, -1):
+            end = sector * 4096
+            if nvt_data[end - 3:end] in (b'NVT', b'MOD'):
+                nvt_len = end
+                break
+        if nvt_len == 0:
+            raise SystemExit(f'{NVT_SRC}: NVT/MOD end flag not found')
+        nvt_app = nvt_data[:nvt_len]
+        out.append('')
+        out.append(f'/* Source: devices/{NVT_SRC.name}')
+        out.append(f' * sha256 {hashlib.sha256(nvt_data).hexdigest()}')
+        out.append(f' * NVT firmware length {nvt_len} bytes. */')
+        out.append('static const unsigned char citrus_nvt_fw[] = {')
+        for i in range(0, len(nvt_app), 16):
+            chunk = nvt_app[i:i + 16]
+            out.append('    ' + ','.join(f'0x{b:02x}' for b in chunk) + ',')
+        out.append('};')
+        out.append(f'static const unsigned int citrus_nvt_fw_len = {len(nvt_app)}u;')
     out.append('')
     return '\n'.join(out)
 
