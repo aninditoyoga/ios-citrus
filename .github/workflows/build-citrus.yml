@@ -146,9 +146,11 @@ jobs:
 
           # Match xnu.yml's buildtree.tgz exclusions so `make -n` always emits
           # compile commands for targets not touched by 0002/0003 (e.g. start.o).
+          # Also clear Makedep/*.d/*.cpd so stale dxb/xnu paths don't break `make -n`.
           find out/upstream-artifacts/buildtree/build/xnu.obj \
-            \( -name '*.o' -o -name '*.cpo' -o -name '*.a' -o -name '*.unstripped' -o -name 'kernel.development.*' \) \
+            \( -name '*.o' -o -name '*.cpo' -o -name '*.a' -o -name '*.unstripped' -o -name 'kernel.development.*' -o -name '*.d' -o -name '*.cpd' \) \
             -type f -delete
+          find out/upstream-artifacts/buildtree/build/xnu.obj -name 'Makedep' -type f -exec sh -c ': > "$1"' _ {} \;
           find out/upstream-artifacts/buildtree/build/xnu.obj -name '*.dSYM' -type d -exec rm -rf {} +
 
           # Apply 0002 baseline Citrus patch so base_files match citrus-gpu-source-manifest.json
