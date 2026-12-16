@@ -227,14 +227,7 @@ jobs:
             "$LD_LLD" -static --build-id=none --no-undefined -T shim/link.ld \
               out/shim-ci/start.o out/shim-ci/diagnostic.o out/shim-ci/xnu-loader.o \
               --oformat=binary -o out/ci-release/shim-Image
-            python3 - <<'PY'
-            import pathlib, struct
-            img = pathlib.Path('out/ci-release/shim-Image')
-            raw = img.read_bytes()
-            image_size = struct.unpack_from('<Q', raw, 16)[0]
-            assert len(raw) <= image_size <= 1024 * 1024, f'Unexpected shim layout: {len(raw)} vs {image_size}'
-            img.write_bytes(raw + bytes(image_size - len(raw)))
-            PY
+            python3 -c "import pathlib, struct; img = pathlib.Path('out/ci-release/shim-Image'); raw = img.read_bytes(); image_size = struct.unpack_from('<Q', raw, 16)[0]; assert len(raw) <= image_size <= 1024 * 1024; img.write_bytes(raw + bytes(image_size - len(raw)))"
             (cd out/ci-release && shasum -a 256 kernel.development.citrus shim-Image > SHA256SUMS)
           else
             echo "Skipping shim-Image (llvm/lld bottle unavailable; use build-shim.yml)"
