@@ -29,13 +29,13 @@ nvt_bb_byte(vm_offset_t west, uint8_t value)
 	for (bit = 7; bit >= 0; bit--) {
 		touch_wr(west, CITRUS_GPIO_IO(nvt_mosi),
 		    (value >> bit) & 1u ? 2u : 0u);
-		delay(1);
+		delay(5);
 		touch_wr(west, CITRUS_GPIO_IO(CITRUS8_BB_CLK), 2u);
+		delay(5);
 		rx = (uint8_t)((rx << 1) |
 		    (touch_rd(west, CITRUS_GPIO_IO(nvt_miso)) & 1u));
-		delay(1);
 		touch_wr(west, CITRUS_GPIO_IO(CITRUS8_BB_CLK), 0u);
-		delay(1);
+		delay(5);
 	}
 	return rx;
 }
