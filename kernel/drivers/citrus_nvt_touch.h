@@ -216,6 +216,14 @@ citrus_nvt_bringup(void)
 		citrus_gpio(west, nvt_miso, 0, 1, 3, false, false);
 		citrus_gpio(south, CITRUS_PIN_RESET, 0, 3, 3, true, false);
 		touch_wait(2);
+		if (i == 0) {
+			printf("CITRUS NVT: pins rst=%#x cs=%#x clk=%#x mosi=%#x miso=%#x\n",
+			    touch_rd(south, CITRUS_GPIO_IO(CITRUS_PIN_RESET)),
+			    touch_rd(west, CITRUS_GPIO_IO(CITRUS8_BB_CS)),
+			    touch_rd(west, CITRUS_GPIO_IO(CITRUS8_BB_CLK)),
+			    touch_rd(west, CITRUS_GPIO_IO(nvt_mosi)),
+			    touch_rd(west, CITRUS_GPIO_IO(nvt_miso)));
+		}
 		nvt_eng_reset(west);
 		citrus_gpio(south, CITRUS_PIN_RESET, 0, 3, 3, true, true);
 		touch_wait(15);
