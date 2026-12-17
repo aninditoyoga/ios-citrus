@@ -16,6 +16,8 @@
 
 static unsigned nvt_mosi = CITRUS9_MOSI;
 static unsigned nvt_miso = CITRUS9_MISO;
+static bool nvt_use_geni = false;
+static vm_offset_t nvt_se = 0;
 
 static uint8_t
 nvt_bb_byte(vm_offset_t west, uint8_t value)
@@ -52,6 +54,15 @@ nvt_spi_write(vm_offset_t west, const uint8_t *buf, unsigned len)
 	if (!len) {
 		return;
 	}
+	if (nvt_use_geni && nvt_se) {
+		uint8_t tx[64], rx[64];
+		if (len <= sizeof(tx)) {
+			tx[0] = (uint8_t)(buf[0] | 0x80u);
+			memcpy(tx + 1, buf + 1, len - 1u);
+			(void)citrus_spi_cmd(nvt_se, tx, rx, len, false);
+		}
+		return;
+	}
 	citrus8_bb_set(west, CITRUS8_BB_CS, true, false);
 	delay(25);
 	(void)nvt_bb_byte(west, (uint8_t)(buf[0] | 0x80u));
@@ -68,6 +79,20 @@ nvt_spi_read(vm_offset_t west, uint8_t addr7, uint8_t *out, unsigned len)
 {
 	unsigned i;
 
+	if (nvt_use_geni && nvt_se) {
+		uint8_t tx[64], rx[64];
+		if (len + 2u <= sizeof(tx)) {
+			memset(tx, 0, len + 2u);
+			memset(rx, 0, len + 2u);
+			tx[0] = (uint8_t)(addr7 & 0x7fu);
+			if (citrus_spi_cmd(nvt_se, tx, rx, len + 2u, false)) {
+				memcpy(out, rx + 2, len);
+			} else {
+				memset(out, 0xff, len);
+			}
+		}
+		return;
+	}
 	citrus8_bb_set(west, CITRUS8_BB_CS, true, false);
 	delay(25);
 	(void)nvt_bb_byte(west, (uint8_t)(addr7 & 0x7fu));
@@ -113,8 +138,10 @@ nvt_write_sram(vm_offset_t west, uint32_t sram_addr, uint32_t size, uint32_t bin
 {
 	static uint8_t chunk[513];
 
+	unsigned max_chunk = nvt_use_geni ? 48u : 512u;
+
 	while (size > 0) {
-		unsigned n = size > 512u ? 512u : size;
+		unsigned n = size > max_chunk ? max_chunk : size;
 		nvt_set_page(west, sram_addr);
 		chunk[0] = (uint8_t)(sram_addr & 0x7fu);
 		memcpy(chunk + 1, citrus_nvt_fw + bin_addr, n);
@@ -167,25 +194,50 @@ citrus_nvt_bringup(void)
 		printf("CITRUS NVT: GPIO mapping failed\n");
 		return false;
 	}
+	nvt_use_geni = false;
 	citrus8_bb_set(west, CITRUS8_BB_CLK, true, false);
 	citrus8_bb_set(west, CITRUS8_BB_CS, true, true);
 	citrus_gpio(west, CITRUS_PIN_IRQ, 0, 0, 8, false, false);
-	citrus7_reset(south, 20);
+	citrus_gpio(south, CITRUS_PIN_RESET, 0, 3, 8, true, true);
 	touch_wait(20);
 
 	for (i = 0; i < 2; i++) {
 		nvt_mosi = (i == 0) ? CITRUS9_MOSI : CITRUS9_MISO;
 		nvt_miso = (i == 0) ? CITRUS9_MISO : CITRUS9_MOSI;
 		citrus8_bb_set(west, nvt_mosi, true, false);
-		citrus8_bb_set(west, nvt_miso, false, false);
+		citrus_gpio(west, nvt_miso, 0, 1, 3, false, false);
 		nvt_bootloader_reset(west);
 		nvt_set_page(west, NVT_TRIMID_ADDR);
 		nvt_spi_read(west, (uint8_t)(NVT_TRIMID_ADDR & 0x7fu), id, 6);
-		printf("CITRUS NVT: mosi=%u miso=%u trim id %02x %02x %02x %02x %02x %02x irq93=%#x\n",
+		printf("CITRUS NVT: bb mosi=%u miso=%u trim id %02x %02x %02x %02x %02x %02x irq93=%#x\n",
 		    nvt_mosi, nvt_miso, id[0], id[1], id[2], id[3], id[4], id[5],
 		    touch_rd(west, CITRUS_GPIO_IO(CITRUS_PIN_IRQ)) & 1u);
 		if (id[3] == 0x72u && id[4] == 0x66u && id[5] == 0x03u) {
 			break;
+		}
+	}
+	if (id[3] != 0x72u || id[4] != 0x66u || id[5] != 0x03u) {
+		nvt_se = ml_io_map(0x04a88000u, 0x4000);
+		if (nvt_se) {
+			citrus_gpio(west, CITRUS_PIN_MOSI, 1, 1, 3, false, false);
+			citrus_gpio(west, CITRUS_PIN_MISO, 1, 1, 3, false, false);
+			citrus_gpio(west, CITRUS_PIN_CLK,  1, 1, 3, false, false);
+			citrus_gpio(west, CITRUS_PIN_CS0,  1, 3, 3, false, false);
+			citrus7_se_init(nvt_se);
+			citrus_touch_se_recover(nvt_se);
+			touch_wr(nvt_se, SE_SPI_DELAYS, 200u);
+			nvt_use_geni = true;
+			for (i = 0; i < 2; i++) {
+				touch_wr(nvt_se, SE_SPI_DEMUX_SEL, i);
+				nvt_bootloader_reset(west);
+				nvt_set_page(west, NVT_TRIMID_ADDR);
+				nvt_spi_read(west, (uint8_t)(NVT_TRIMID_ADDR & 0x7fu), id, 6);
+				printf("CITRUS NVT: geni demux=%u trim id %02x %02x %02x %02x %02x %02x\n",
+				    i, id[0], id[1], id[2], id[3], id[4], id[5]);
+				if (id[3] == 0x72u && id[4] == 0x66u && id[5] == 0x03u) {
+					break;
+				}
+			}
 		}
 	}
 	if (id[3] != 0x72u || id[4] != 0x66u || id[5] != 0x03u) {
@@ -290,7 +342,7 @@ citrus_nvt_report_loop(void)
 		bool irq_low = (touch_rd(west, CITRUS_GPIO_IO(CITRUS_PIN_IRQ)) & 1u) == 0;
 		if (irq_low || (cycle % 100u) == 0u) {
 			bool seen[10] = {false};
-			nvt_spi_read(west, 0x00u, rep, 65);
+			nvt_spi_read(west, 0x00u, rep, nvt_use_geni ? 60u : 65u);
 			if (rep[0] != 0xffu) {
 				if (shown < 4 && (rep[0] & 0x07u) != 0u) {
 					printf("CITRUS NVT: raw %02x %02x %02x %02x %02x %02x\n",
