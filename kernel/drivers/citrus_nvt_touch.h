@@ -1,4 +1,5 @@
 /* Citrus Novatek NT36672A SPI bit-bang driver (included into bsd/dev/sweet_touch.c). */
+#define NVT_ENG_RST_ADDR         0x7fff80u
 #define NVT_SWRST_N8_ADDR        0x03f0feu
 #define NVT_SPI_RD_FAST_ADDR     0x03f310u
 #define NVT_TRIMID_ADDR          0x01f64eu
@@ -126,6 +127,13 @@ nvt_write_addr(vm_offset_t west, uint32_t addr, uint8_t val)
 }
 
 static void
+nvt_eng_reset(vm_offset_t west)
+{
+	nvt_write_addr(west, NVT_ENG_RST_ADDR, 0x5au);
+	touch_wait(2);
+}
+
+static void
 nvt_bootloader_reset(vm_offset_t west)
 {
 	nvt_write_addr(west, NVT_SWRST_N8_ADDR, 0x69u);
@@ -198,14 +206,19 @@ citrus_nvt_bringup(void)
 	citrus8_bb_set(west, CITRUS8_BB_CLK, true, false);
 	citrus8_bb_set(west, CITRUS8_BB_CS, true, true);
 	citrus_gpio(west, CITRUS_PIN_IRQ, 0, 0, 8, false, false);
-	citrus_gpio(south, CITRUS_PIN_RESET, 0, 3, 8, true, true);
-	touch_wait(20);
+	citrus_gpio(south, CITRUS_PIN_RESET, 0, 3, 3, true, false);
+	touch_wait(2);
 
 	for (i = 0; i < 2; i++) {
 		nvt_mosi = (i == 0) ? CITRUS9_MOSI : CITRUS9_MISO;
 		nvt_miso = (i == 0) ? CITRUS9_MISO : CITRUS9_MOSI;
 		citrus8_bb_set(west, nvt_mosi, true, false);
 		citrus_gpio(west, nvt_miso, 0, 1, 3, false, false);
+		citrus_gpio(south, CITRUS_PIN_RESET, 0, 3, 3, true, false);
+		touch_wait(2);
+		nvt_eng_reset(west);
+		citrus_gpio(south, CITRUS_PIN_RESET, 0, 3, 3, true, true);
+		touch_wait(15);
 		nvt_bootloader_reset(west);
 		nvt_set_page(west, NVT_TRIMID_ADDR);
 		nvt_spi_read(west, (uint8_t)(NVT_TRIMID_ADDR & 0x7fu), id, 6);
@@ -229,6 +242,11 @@ citrus_nvt_bringup(void)
 			nvt_use_geni = true;
 			for (i = 0; i < 2; i++) {
 				touch_wr(nvt_se, SE_SPI_DEMUX_SEL, i);
+				citrus_gpio(south, CITRUS_PIN_RESET, 0, 3, 3, true, false);
+				touch_wait(2);
+				nvt_eng_reset(west);
+				citrus_gpio(south, CITRUS_PIN_RESET, 0, 3, 3, true, true);
+				touch_wait(15);
 				nvt_bootloader_reset(west);
 				nvt_set_page(west, NVT_TRIMID_ADDR);
 				nvt_spi_read(west, (uint8_t)(NVT_TRIMID_ADDR & 0x7fu), id, 6);
