@@ -107,7 +107,15 @@ jobs:
           restore-keys: |
             citrus-ccache-${{ runner.arch }}-${{ env.TOPAZ_COMMIT }}-
 
+      - name: Cache out/upstream-artifacts
+        id: upstream-cache
+        uses: actions/cache@v4
+        with:
+          path: out/upstream-artifacts
+          key: citrus-upstream-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.TOPAZ_COMMIT }}-${{ env.DXB_SHA }}-${{ hashFiles('kernel/patches/0002-sweet-console-display-stall-instrumentation.patch') }}
+
       - name: Prepare darwin-xnu-build with ios-topaz patches
+        if: steps.upstream-cache.outputs.cache-hit != 'true'
         run: |
           git init -q dxb
           git -C dxb fetch -q --depth 1 "$DXB_REPO" "$DXB_SHA"
@@ -117,6 +125,7 @@ jobs:
           sed -i '' 's|export CC="$(xcrun -find clang)"|export CC="$CCACHE_WRAP/clang"|; s|export CXX="$(xcrun -find clang++)"|export CXX="$CCACHE_WRAP/clang++"|' dxb/build.sh
 
       - name: Build upstream ios-topaz XNU tree
+        if: steps.upstream-cache.outputs.cache-hit != 'true'
         working-directory: dxb
         run: |
           command -v ccache >/dev/null 2>&1 && ccache -z || true
@@ -124,6 +133,7 @@ jobs:
           command -v ccache >/dev/null 2>&1 && ccache -s || true
 
       - name: Assemble out/upstream-artifacts for Citrus
+        if: steps.upstream-cache.outputs.cache-hit != 'true'
         run: |
           mkdir -p out/upstream-artifacts/buildtree out/upstream-artifacts/xnu-kernel
           mv dxb/build out/upstream-artifacts/buildtree/build
