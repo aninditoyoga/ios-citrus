@@ -134,6 +134,13 @@ nvt_eng_reset(vm_offset_t west)
 }
 
 static void
+nvt_sw_reset_idle(vm_offset_t west)
+{
+	nvt_write_addr(west, NVT_SWRST_N8_ADDR, 0xaau);
+	touch_wait(10);
+}
+
+static void
 nvt_bootloader_reset(vm_offset_t west)
 {
 	nvt_write_addr(west, NVT_SWRST_N8_ADDR, 0x69u);
@@ -219,6 +226,7 @@ citrus_nvt_bringup(void)
 		nvt_eng_reset(west);
 		citrus_gpio(south, CITRUS_PIN_RESET, 0, 3, 3, true, true);
 		touch_wait(15);
+		nvt_sw_reset_idle(west);
 		nvt_set_page(west, NVT_TRIMID_ADDR);
 		nvt_spi_read(west, (uint8_t)(NVT_TRIMID_ADDR & 0x7fu), id, 6);
 		printf("CITRUS NVT: bb mosi=%u miso=%u trim id %02x %02x %02x %02x %02x %02x irq93=%#x\n",
@@ -246,6 +254,7 @@ citrus_nvt_bringup(void)
 				nvt_eng_reset(west);
 				citrus_gpio(south, CITRUS_PIN_RESET, 0, 3, 3, true, true);
 				touch_wait(15);
+				nvt_sw_reset_idle(west);
 				nvt_set_page(west, NVT_TRIMID_ADDR);
 				nvt_spi_read(west, (uint8_t)(NVT_TRIMID_ADDR & 0x7fu), id, 6);
 				printf("CITRUS NVT: geni demux=%u trim id %02x %02x %02x %02x %02x %02x\n",
