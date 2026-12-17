@@ -223,9 +223,10 @@ citrus_nvt_bringup(void)
 		citrus_gpio(west, nvt_miso, 0, 1, 3, false, false);
 		citrus_gpio(south, CITRUS_PIN_RESET, 0, 3, 3, true, false);
 		touch_wait(2);
+		nvt_eng_reset(west);
 		citrus_gpio(south, CITRUS_PIN_RESET, 0, 3, 3, true, true);
 		touch_wait(15);
-		nvt_eng_reset(west);
+		nvt_bootloader_reset(west);
 		nvt_sw_reset_idle(west);
 		nvt_set_page(west, NVT_TRIMID_ADDR);
 		nvt_spi_read(west, (uint8_t)(NVT_TRIMID_ADDR & 0x7fu), id, 6);
@@ -251,9 +252,10 @@ citrus_nvt_bringup(void)
 				touch_wr(nvt_se, SE_SPI_DEMUX_SEL, i);
 				citrus_gpio(south, CITRUS_PIN_RESET, 0, 3, 3, true, false);
 				touch_wait(2);
+				nvt_eng_reset(west);
 				citrus_gpio(south, CITRUS_PIN_RESET, 0, 3, 3, true, true);
 				touch_wait(15);
-				nvt_eng_reset(west);
+				nvt_bootloader_reset(west);
 				nvt_sw_reset_idle(west);
 				nvt_set_page(west, NVT_TRIMID_ADDR);
 				nvt_spi_read(west, (uint8_t)(NVT_TRIMID_ADDR & 0x7fu), id, 6);
